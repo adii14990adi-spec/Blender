@@ -1,0 +1,33 @@
+# Utility / MOLLE pouch — hard-surface source for a `hardware` detail.
+#
+# Built by Sculta (https://github.com/wrong-nebula/sculta) into a watertight
+# manifold GLB, then imported and placed by the `shell` stage. Only geometry
+# comes from this file: placement, tilt and material stay in outfits.json.
+#
+# Authoring contract for every part in this directory:
+#   * units("mm") - the kernel exports metres, matching the pipeline.
+#   * centred on its own origin, -Y is the mounting face (it sits against the
+#     body) and +Y faces outward. The shell stage rotates that onto the body
+#     normal, exactly like the beveled boxes it replaces.
+#   * one part per file, named after the file (the kernel exports the last one).
+#   * strict: a part that is not watertight fails the build, it is not welded.
+
+units("mm")
+
+body = box(75, 52, 115) | bevel(vertical, 9, segs=3)
+
+# Lid overhangs the body by 2 mm on every side, so the silhouette reads as a
+# pouch with a flap rather than a brick.
+lid = box(79, 56, 20) | bevel(vertical, 8, segs=3) | move(0, 0, 47)
+pouch = body | add(lid)
+
+# Webbing channels across the outward face read as MOLLE loops.
+pouch = pouch | cut(box(69, 6, 9), at=[(0, 23, -38)])
+pouch = pouch | cut(box(69, 6, 9), at=[(0, 23, -19)])
+pouch = pouch | cut(box(69, 6, 9), at=[(0, 23, 0)])
+
+# Drain grommet through the floor.
+pouch = pouch | cut(cyl(4, 10), at=[(0, 0, -57)])
+
+pouch = pouch | mat("gear", color=(0.22, 0.24, 0.2), metallic=0.0, roughness=0.85)
+pouch

@@ -1,0 +1,20 @@
+# Side-release belt buckle — hard-surface source for a `hardware` detail.
+# See pouch_molle.sculta for the contract (mm units, -Y mounts, one part).
+
+units("mm")
+
+body = box(100, 22, 60) | bevel(vertical, 6, segs=3)
+
+# Waist notch: reads as the clip that joins the two halves.
+body = body | cut(box(30, 26, 26), at=[(0, 0, -31)])
+
+# Webbing slots either side of the centre — the reason this cannot be a box.
+body = body | cut(box(9, 30, 40), at=[(-33, 0, 0)])
+body = body | cut(box(9, 30, 40), at=[(33, 0, 0)])
+
+# Release tabs.
+body = body | add(box(14, 20, 16), at=[(-38, 0, 22)])
+body = body | add(box(14, 20, 16), at=[(38, 0, 22)])
+
+body = body | mat("belt_hardware", color=(0.06, 0.06, 0.07), metallic=0.4, roughness=0.6)
+body

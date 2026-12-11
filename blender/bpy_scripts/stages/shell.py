@@ -60,7 +60,7 @@ from ..utils.bpy_helpers import (
 from ..utils.frame import apply_orientation, canonical_rotation, infer_landmarks
 from ..utils.geometry import Surface
 from ..utils.logging import get_logger
-from ..utils.paths import checkpoint_path, ensure_dir, outfit_dir
+from ..utils.paths import OUTPUTS_ROOT, checkpoint_path, ensure_dir, outfit_dir
 
 logger = get_logger("stages.shell")
 
@@ -465,39 +465,163 @@ def _assign_material(obj, material_name: str) -> None:
         polygon.material_index = 0
 
 
+def _place_detail(obj, point, normal, gap: float, tilt_deg: float) -> None:
+    """Rotate a part built facing -Y onto ``normal`` and seat its back at ``gap``.
+
+    The part keeps its own millimetre-accurate geometry; only the object
+    transform changes. ``+Z`` of the part becomes the body's up vector, so a
+    knee pad stays upright on an off-centre leg.
+
+    Seating is by the part's *own* rearmost point rather than by the ``size`` in
+    ``outfits.json``: a beveled box is exactly ``size`` deep, but a Sculta part
+    carries a lid overhang or a dome, and its depth is whatever the source says.
+    Using the real extent means a part always sits on the body at ``gap``,
+    whatever shape it is, instead of floating by the difference in depth.
+    """
+    from mathutils import Matrix, Vector
+
+    up = Vector((0.0, 0.0, 1.0))
+    tangent = up.cross(normal)
+    if tangent.length < 1e-6:  # pragma: no cover - vertical normal
+        tangent = Vector((1.0, 0.0, 0.0))
+    tangent.normalize()
+    if abs(tilt_deg) > 1e-6:
+        normal = (Matrix.Rotation(math.radians(tilt_deg), 3, tangent) @ normal).normalized()
+    vertical = normal.cross(tangent).normalized()
+
+    # Local +Y is the part's outward axis, so its rearmost point is min(y).
+    back = min((vertex.co.y for vertex in obj.data.vertices), default=0.0)
+    centre = Vector(point) + Vector(normal) * (gap - back)
+
+    basis = Matrix((tangent, -normal, vertical)).transposed().to_4x4()
+    basis.translation = centre
+    obj.matrix_world = basis
+    obj["sculta_seat_gap_m"] = round(float(gap), 8)
+    obj["sculta_back_m"] = round(float(back), 8)
+
+
+def _build_hardware(
+    detail: Dict[str, Any],
+    point,
+    normal,
+    hardware_dir: str,
+    params: Dict[str, Any],
+):
+    """Build one Sculta part into a Blender object placed at ``centre``.
+
+    Geometry comes from the Sculta kernel; the object then gets exactly the same
+    placement, material slot and triangulation treatment as a detail box, so
+    every downstream stage and validator sees an ordinary detail.
+    """
+    from ..utils import sculta
+
+    part = sculta.build_part(
+        detail["hardware"],
+        hardware_dir,
+        params,
+        force=bool(params.get("hardware_rebuild")),
+    )
+    obj = sculta.import_glb(part.glb, f"{DETAIL_OBJECT_PREFIX}{detail['id']}")
+    _place_detail(obj, point, normal, detail["gap"], detail["tilt_deg"])
+    # The kernel's own material factors are not part of the pipeline's texture
+    # sets; the detail keeps the slot it would have had as a box.
+    obj.data.materials.clear()
+    _assign_material(obj, detail["material"]["name"])
+    return obj, part
+
+
 def _build_details(
     body_world: List[Any],
     landmarks: Dict[str, Any],
     details: List[Dict[str, Any]],
     surface=None,
+    params: Dict[str, Any] | None = None,
 ) -> List[Dict[str, Any]]:
-    """Create one box object per detail and report what was placed where."""
+    """Create one object per detail and report what was placed where.
+
+    ``source: "box"`` (the default) builds the historical bevelled box;
+    ``source: "hardware"`` builds the named Sculta part in ``assets/hardware/``.
+    Both are placed by the same anchor + normal + tilt logic, so the two kinds
+    of detail mix freely in one outfit.
+    """
+    params = dict(params or {})
+    from ..utils.paths import OUTPUTS_ROOT
+
+    hardware_dir = os.path.join(OUTPUTS_ROOT, "_hardware")
+    use_hardware = any(detail.get("source") == "hardware" for detail in details)
+    bridge = None
+    bridge_error = None
+    if use_hardware:
+        from ..utils import sculta
+
+        bridge = sculta.cli_info()
+        if not bridge["available"]:
+            bridge_error = (
+                "the sculta CLI is unavailable (node and the sculta-3d npm package are "
+                f"needed): {bridge['install_hint']}"
+            )
+            if not params.get("hardware_allow_missing"):
+                raise PipelineError(
+                    f'{bridge_error}. Set {{"hardware_allow_missing": true}} to fall back '
+                    "to beveled boxes."
+                )
+            logger.warning("%s — falling back to beveled boxes", bridge_error)
+
     built: List[Dict[str, Any]] = []
     for detail in details:
         point, normal = _detail_attachment(body_world, landmarks, detail, surface)
         width, depth, height = detail["size"]
         centre = point + normal * (detail["gap"] + 0.5 * depth)
         name = f"{DETAIL_OBJECT_PREFIX}{detail['id']}"
-        obj = _make_detail_box(
-            name, centre, normal, (width, depth, height), detail["rounding"], detail["tilt_deg"]
-        )
-        _assign_material(obj, detail["material"]["name"])
-        built.append(
-            {
-                "id": detail["id"],
-                "object": obj.name,
-                "anchor": detail["anchor"],
-                "side": detail["side"],
-                "face": detail.get("face") or "front",
-                "size": [round(value, 4) for value in detail["size"]],
-                "position": [round(value, 4) for value in centre],
-                "material": detail["material"]["name"],
-                "stats": mesh_stats(obj),
-            }
-        )
+        entry: Dict[str, Any] = {
+            "id": detail["id"],
+            "anchor": detail["anchor"],
+            "side": detail["side"],
+            "face": detail.get("face") or "front",
+            "size": [round(value, 4) for value in detail["size"]],
+            "position": [round(value, 4) for value in centre],
+            "material": detail["material"]["name"],
+            "requested_source": detail.get("source") or "box",
+        }
+
+        obj = None
+        if detail.get("source") == "hardware" and bridge and bridge["available"]:
+            try:
+                obj, part = _build_hardware(detail, point, normal, hardware_dir, params)
+                entry["source"] = "hardware"
+                entry["hardware"] = {
+                    "part": detail["hardware"],
+                    "source_file": part.path,
+                    "glb": part.glb,
+                    "kernel": part.observation,
+                    "warnings": part.warnings,
+                }
+                for warning in part.warnings:
+                    logger.warning("sculta part %s: %s", detail["hardware"], warning)
+            except Exception as exc:
+                message = f"hardware part {detail['hardware']!r} failed: {exc}"
+                if not params.get("hardware_allow_missing"):
+                    raise PipelineError(message) from exc
+                logger.warning("%s — falling back to a beveled box", message)
+                entry["hardware_error"] = str(exc)
+
+        if obj is None:
+            obj = _make_detail_box(
+                name, centre, normal, (width, depth, height), detail["rounding"], detail["tilt_deg"]
+            )
+            _assign_material(obj, detail["material"]["name"])
+            entry.setdefault("source", "box")
+
+        entry["object"] = obj.name
+        # The placed object origin, not the box centre: a hardware part is as
+        # deep as its source says, so the two are not the same point.
+        entry["position"] = [round(float(value), 6) for value in obj.matrix_world.translation]
+        entry["stats"] = mesh_stats(obj)
+        built.append(entry)
         logger.info(
-            "detail %s (%s/%s/%s) at (%.2f, %.2f, %.2f)",
+            "detail %s (%s, %s/%s/%s) at (%.2f, %.2f, %.2f)",
             detail["id"],
+            entry["source"],
             detail["anchor"],
             detail["side"],
             detail.get("face") or "front",
@@ -651,6 +775,8 @@ def generate_garment(
     patch_info: Dict[str, Any] = {}
     built_pieces: List[Dict[str, Any]] = []
     built_details: List[Dict[str, Any]] = []
+    sculta_bridge: Dict[str, Any] = {}
+    hardware_render_dir: str | None = None
     openings = 0
     if supplied:
         garment = _load_supplied_garment(str(supplied), params.get("garment_object"))
@@ -732,7 +858,12 @@ def generate_garment(
             "opening_faces_removed": openings,
             "face_count": built_pieces[0]["stats"]["face_count"],
         }
-        built_details = _build_details(body_world_verts, landmarks, details, surface)
+        if any(detail.get("source") == "hardware" for detail in details):
+            from ..utils import sculta
+
+            sculta_bridge = sculta.cli_info()
+            hardware_render_dir = os.path.join(OUTPUTS_ROOT, "_hardware")
+        built_details = _build_details(body_world_verts, landmarks, details, surface, params)
 
     thickness = float((built_pieces[0]["settings"] or {}).get("thickness", 0.006))
     if thickness <= 0:
@@ -815,6 +946,12 @@ def generate_garment(
         ],
         "detail_count": len(built_details),
         "details": built_details,
+        "hardware": {
+            "bridge": sculta_bridge,
+            "built": sum(1 for detail in built_details if detail.get("source") == "hardware"),
+            "boxes": sum(1 for detail in built_details if detail.get("source") == "box"),
+            "output_dir": hardware_render_dir,
+        },
         "thickness_m": thickness,
         "front_opening_faces_removed": openings,
         "patch": patch_info,

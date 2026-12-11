@@ -10,5 +10,8 @@
   "devDependencies": {
     "gltf-validator": "2.0.0-dev.3.10",
     "puppeteer-core": "^24.10.0"
+  },
+  "dependencies": {
+    "sculta-3d": "^0.4.6"
   }
 }
