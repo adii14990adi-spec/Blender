@@ -21,8 +21,12 @@ The catalogue has five outfits for both body variants: two jackets
 `tactical_tee_01` (combat tee + chest patch) and `tactical_cargo_01` (cargo
 trousers with thigh pockets) — and `tactical_loadout_01`, a **multi-piece
 loadout** (tee, cargo, duty belt, boots and eleven hard details) joined into one
-skinned, six-material GLB. See
-[Multi-piece outfits](docs/PIPELINE.md#multi-piece-outfits) and
+skinned, six-material GLB. Eight of those details are real hard-surface parts --
+belt buckle, drop-leg holster, knee pads, four pouches -- built by the
+[Sculta](https://github.com/wrong-nebula/sculta) CAD kernel from text sources in
+`assets/hardware/`, not beveled boxes. See
+[Multi-piece outfits](docs/PIPELINE.md#multi-piece-outfits),
+[Hard-surface details](docs/PIPELINE.md#hard-surface-details-sculta) and
 [Bring your own textures](docs/PIPELINE.md#bring-your-own-textures).
 
 ## Current status
@@ -49,11 +53,23 @@ warnings):
 | --- | --- | --- |
 | All 5 stages | PASS | PASS |
 | Pieces / hard details | 4 / 11 | 4 / 11 |
-| Triangles / material slots | 15 792 / 6 | 16 008 / 6 |
+| Hardware details (Sculta parts) | 8 of 11 | 8 of 11 |
+| Triangles / material slots | 19 776 / 6 | 19 992 / 6 |
 | Packed maps | 18 | 18 |
 | Watertight pieces | 4 of 4 | 4 of 4 |
 | Min clearance / penetrating vertices | 0.2 mm / 0 | 0.4 mm / 0 |
-| GLB size | 2.9 MB | 3.0 MB |
+| GLB size | 3.4 MB | 3.4 MB |
+
+Eight of the eleven details are hard-surface parts built by Sculta from
+`assets/hardware/*.sculta` (buckle, holster, two knee pads, four pouches); the
+cargo pockets and chest patch stay beveled boxes. Those eight parts replace
+56-vertex boxes and account for the 3 984 extra triangles and ~0.4 MB.
+
+The loadout row is measured from male/female runs on this branch. The rest of
+this table and [`docs/BUILD_REPORT.md`](docs/BUILD_REPORT.md) are the previously
+generated report, which already predates the current body assets (12 812 vs
+12 566 body faces); regenerate both with `tools/build_report.py` rather than
+mixing numbers from different bodies.
 
 Tactical separates — committed texture sets, `"procedural": {"enabled": false}`:
 
@@ -81,6 +97,7 @@ blender/               pipeline package (bpy_scripts), entry point, stages, vali
   bpy_scripts/validators/  preflight, weights, topology, uv, export
 assets/base_body/      base_body_Male.blend, base_body_Female.blend, manifest.json
 assets/outfits/        outfits.json (region, coverage, offsets, thickness, materials)
+assets/hardware/       *.sculta hard-surface part sources (buckle, holster, pads, pouches)
 assets/textures/       per-outfit PBR slots (generated set is gitignored)
 tests/unit/            pure-Python tests (no Blender)
 tests/integration/     real pipeline runs inside Blender 5.0
@@ -121,7 +138,13 @@ python tools/run_headless.py --variant male --outfit jacket_urban_01 --stage ful
 # 4) build report
 python tools/build_report.py --run male=/tmp/build.json --out docs/BUILD_REPORT.md
 
-# 5) tests
+# 5) hard-surface details need the Sculta CLI (WASM, no Rust toolchain)
+npm install                   # installs sculta-3d; the shell stage shells out to it
+python -c "import sys; sys.path.insert(0, 'blender'); \
+from bpy_scripts.utils import sculta; \
+print(sculta.build_part('pouch_molle', 'outputs/_hardware', force=True).observation)"
+
+# 6) tests
 pytest tests/unit -q          # no Blender needed
 pytest tests -q               # includes the real pipeline (needs bpy)
 
@@ -204,6 +227,7 @@ never accumulates binaries).
 | `'CLOTH_Shell' not found in base_body_Male.blend` | ran a downstream stage without its upstream checkpoint | run `--stage full`, or `--stage shell` first |
 | `min_clearance -0.000x` / penetrations > 0 after the fit | offset too small for the anatomy | raise `offset.default` in `assets/outfits/outfits.json` |
 | `edge distortion 4.03 exceeds 3.00` | fit dragged fabric over a concave region | raise `relax_iterations`, or reduce `hem_extra`/`sleeve_extra` |
+| `sculta eval for part ... failed` | hardware detail without the `sculta-3d` package | `npm install`, or pass `{"hardware_allow_missing": true}` to build beveled boxes |
 | `base colour texture is blank` | generated PNG never got its pixels | regenerate `assets/textures/<outfit>/` (delete and rebuild) |
 | `Khronos: ACCESSOR_VECTOR3_NON_UNIT … TANGENT` | zero-length tangent on a UV-degenerate sliver | handled automatically; > 1 % means the UV layout is broken |
 

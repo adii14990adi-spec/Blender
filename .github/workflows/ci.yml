@@ -4,6 +4,8 @@ name: CI
 #
 #   lint        ruff check + ruff format --check
 #   unit        pure-Python orchestration/manifest/exporter-inspector tests
+#   hardware    every assets/hardware/*.sculta part builds watertight manifold
+#               through the Sculta CLI (npm), in millimetres
 #   assets      both base bodies are real .blend files declared in the manifest
 #   pipeline    the real Blender 5.0 pipeline for male AND female, with
 #               FBX/GLB validation (project inspectors + Khronos validator)
@@ -51,6 +53,73 @@ jobs:
         run: python -m pip install --upgrade pip pytest numpy
       - name: Run unit tests
         run: python -m pytest tests/unit -m unit -q
+
+  hardware:
+    name: Hardware parts (Sculta)
+    needs: assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install the sculta-3d CLI
+        run: npm ci --no-audit --no-fund
+      - name: Every authored part must build watertight at its authored size
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+
+          sys.path.insert(0, "blender")
+          from bpy_scripts.utils import sculta
+
+          out_dir = os.path.join("outputs", "_hardware")
+          parts = sculta.available_parts()
+          if not parts:
+              print("::error::no *.sculta part sources in assets/hardware/")
+              sys.exit(1)
+
+          problems = []
+          for part_id in parts:
+              try:
+                  built = sculta.build_part(part_id, out_dir, force=True)
+              except sculta.ScultaError as exc:
+                  problems.append(f"{part_id}: {exc}")
+                  print(f"{part_id}: FAIL {exc}")
+                  continue
+              kernel = built.observation
+              ok = (
+                  kernel.get("watertight") is True
+                  and kernel.get("non_manifold_edges") == 0
+                  and kernel.get("boundary_edges") == 0
+                  and kernel.get("degenerate_faces") == 0
+                  and kernel.get("faces", 0) > 12
+              )
+              print(
+                  f"{part_id}: {'ok' if ok else 'FAIL'} "
+                  f"V={kernel.get('verts')} F={kernel.get('faces')} "
+                  f"size_mm={kernel.get('size_mm')} "
+                  f"{' '.join(built.warnings)}"
+              )
+              if not ok:
+                  problems.append(f"{part_id}: not watertight manifold")
+
+          for problem in problems:
+              print(f"::error::{problem}")
+          sys.exit(1 if problems else 0)
+          PY
+      - name: Upload built parts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hardware-parts
+          path: outputs/_hardware/*.glb
+          if-no-files-found: warn
+          retention-days: 14
 
   assets:
     name: Assets + manifests
@@ -200,7 +269,7 @@ jobs:
 
   gate:
     name: Build gate
-    needs: [lint, unit, assets, pipeline, bpy-tests]
+    needs: [lint, unit, hardware, assets, pipeline, bpy-tests]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -212,6 +281,7 @@ jobs:
           results = {
               "lint": "${{ needs.lint.result }}",
               "unit": "${{ needs.unit.result }}",
+              "hardware": "${{ needs.hardware.result }}",
               "assets": "${{ needs.assets.result }}",
               "pipeline": "${{ needs.pipeline.result }}",
               "bpy-tests": "${{ needs.bpy-tests.result }}",

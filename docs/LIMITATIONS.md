@@ -52,6 +52,29 @@ body variants; nothing is speculation.
   (0.10 m). It does not taper, and it is always cut — no buttoned or zipped
   variants.
 
+## Hard details
+
+* **Hard details are placed, not attached.** A pouch, pad or buckle is seated
+  `gap` off the nearest body surface and then joined into the garment. There is
+  no strap, webbing or stitch geometry connecting it, no collision response, and
+  nothing stops two details overlapping each other. The contact graph Sculta can
+  report (`--critique`) is not consulted by the pipeline.
+* **Placement is anchor-driven, not anatomically fitted.** `anchor` + `side` +
+  `face` pick one band of body vertices; the detail does not rotate to follow
+  the limb, and a `tilt_deg` is a fixed offset rather than an alignment. A part
+  sits where the anchor says even if the clothing underneath has bunched.
+* **A hardware part is only as good as its source.** The four parts in
+  `assets/hardware/` are hand-authored primitives — plausible hardware, not
+  manufacturable CAD. A real buckle needs tolerances, spring geometry and a wall
+  thickness the source does not model. Part depth is whatever the source says,
+  so a part whose `size[1]` disagrees with its source sits at `gap` from the body
+  and reaches further out than `size` implies.
+* **The Sculta build is a hard dependency of `source: "hardware"`.** Without
+  node and the `sculta-3d` package the stage fails, unless
+  `{"hardware_allow_missing": true}` explicitly opts into beveled boxes. The
+  parts are GPL-3.0-or-later upstream; see the licensing note in
+  [`PIPELINE.md`](PIPELINE.md#hard-surface-details-sculta).
+
 ## Fitting
 
 * **Push-out only.** The fit never pulls fabric tight against the body; it

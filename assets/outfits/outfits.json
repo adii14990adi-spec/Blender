@@ -272,7 +272,9 @@
           ],
           "material": "belt",
           "gap": 0.03,
-          "face": "front"
+          "face": "front",
+          "source": "hardware",
+          "hardware": "buckle_side_release"
         },
         {
           "id": "pouch_left",
@@ -287,7 +289,9 @@
           "gap": 0.018,
           "z_offset": -0.018,
           "rounding": 0.22,
-          "face": "outer"
+          "face": "outer",
+          "source": "hardware",
+          "hardware": "pouch_molle"
         },
         {
           "id": "pouch_right",
@@ -302,7 +306,9 @@
           "gap": 0.018,
           "z_offset": -0.018,
           "rounding": 0.22,
-          "face": "outer"
+          "face": "outer",
+          "source": "hardware",
+          "hardware": "pouch_molle"
         },
         {
           "id": "pouch_back_left",
@@ -317,7 +323,9 @@
           "gap": 0.017,
           "z_offset": -0.03,
           "rounding": 0.25,
-          "face": "back"
+          "face": "back",
+          "source": "hardware",
+          "hardware": "pouch_molle"
         },
         {
           "id": "pouch_back_right",
@@ -332,7 +340,9 @@
           "gap": 0.017,
           "z_offset": -0.03,
           "rounding": 0.25,
-          "face": "back"
+          "face": "back",
+          "source": "hardware",
+          "hardware": "pouch_molle"
         },
         {
           "id": "cargo_pocket_left",
@@ -378,7 +388,9 @@
           "x_range": [
             0.45,
             0.8
-          ]
+          ],
+          "source": "hardware",
+          "hardware": "knee_pad_hardshell"
         },
         {
           "id": "knee_pad_right",
@@ -396,7 +408,9 @@
           "x_range": [
             0.45,
             0.8
-          ]
+          ],
+          "source": "hardware",
+          "hardware": "knee_pad_hardshell"
         },
         {
           "id": "holster_right",
@@ -412,7 +426,9 @@
           "z_offset": -0.055,
           "rounding": 0.2,
           "tilt_deg": -6.0,
-          "face": "outer"
+          "face": "outer",
+          "source": "hardware",
+          "hardware": "holster_shell"
         },
         {
           "id": "chest_patch",

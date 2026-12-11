@@ -1,0 +1,20 @@
+# Hardshell knee pad — hard-surface source for a `hardware` detail.
+# See pouch_molle.sculta for the contract (mm units, -Y mounts, one part).
+
+units("mm")
+
+# Rounded outer cap, hollowed to a 3.5 mm shell. The vertical chamfer keeps the
+# silhouette a shield rather than a slab.
+slab = box(130, 42, 165) | bevel(vertical, 18, segs=3)
+pad = slab | shell(3.5, open_top=false)
+
+# Domed centre boss so the shell reads as a cap, not a plate.
+dome = sphere(34) | scale(1.5, 0.8, 1.9)
+pad = pad | add(dome, at=[(0, 9, 4)])
+
+# Vent slots either side of the dome.
+pad = pad | cut(box(14, 44, 50), at=[(-47, 0, -34)])
+pad = pad | cut(box(14, 44, 50), at=[(47, 0, -34)])
+
+pad = pad | mat("gear", color=(0.17, 0.18, 0.16), metallic=0.0, roughness=0.7)
+pad

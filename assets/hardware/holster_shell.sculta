@@ -1,0 +1,18 @@
+# Drop-leg holster shell — hard-surface source for a `hardware` detail.
+# See pouch_molle.sculta for the contract (mm units, -Y mounts, one part).
+
+units("mm")
+
+# Open-top shell: a hollow box with a 3 mm wall.
+shell_ = box(60, 45, 175) | bevel(vertical, 10, segs=3) | shell(3, open_top=true)
+
+# Retention lip around the mouth.
+lip = box(66, 51, 12) | bevel(vertical, 4, segs=2) | move(0, 0, 88)
+holster = shell_ | add(lip)
+
+# Retention screw bore through the mounting face, and the belt loop behind it.
+holster = holster | cut(cyl(3, 20), at=[(0, 20, 40)])
+holster = holster | add(box(30, 10, 40) | bevel(vertical, 3, segs=2), at=[(0, -27, 66)])
+
+holster = holster | mat("gear", color=(0.2, 0.2, 0.19), metallic=0.0, roughness=0.8)
+holster

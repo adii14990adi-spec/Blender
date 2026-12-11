@@ -344,6 +344,12 @@ def outfit_pieces(settings: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 DETAIL_ANCHORS = ("waist", "hip", "thigh", "knee", "calf", "ankle", "chest")
 
+# A detail's geometry comes from one of two sources:
+#   "box"      - the historical beveled box built in bmesh (default, unchanged)
+#   "hardware" - a Sculta part in assets/hardware/<hardware>.sculta, imported
+#                and then placed exactly like a box
+DETAIL_SOURCES = ("box", "hardware")
+
 
 def outfit_details(settings: Dict[str, Any], pieces: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Return the hard-detail (pouch, pad, buckle…) boxes for an outfit.
@@ -383,16 +389,30 @@ def outfit_details(settings: Dict[str, Any], pieces: List[Dict[str, Any]]) -> Li
                 f"`size` values (width, depth, height), got {size!r}"
             )
         key = str(raw.get("id") or f"detail_{index}")
+        source = str(raw.get("source") or "box").lower()
+        if source not in DETAIL_SOURCES:
+            raise ConfigError(
+                f"outfit {outfit!r}: detail {key!r} has source {source!r}; "
+                f"expected one of {', '.join(DETAIL_SOURCES)}"
+            )
+        # ``hardware`` names a part written in assets/hardware/<hardware>.sculta.
+        # A missing name is an error: the detail would silently degrade to a box.
+        hardware = raw.get("hardware")
+        if source == "hardware" and not hardware:
+            raise ConfigError(
+                f"outfit {outfit!r}: detail {key!r} uses source 'hardware' but names no "
+                f"`hardware` part"
+            )
         material = raw.get("material") or "gear"
         if isinstance(material, str):
-            source = by_key.get(material)
-            if source is None:
+            shared = by_key.get(material)
+            if shared is None:
                 raise ConfigError(
                     f"outfit {outfit!r}: detail {key!r} references unknown piece material "
                     f"{material!r}; known pieces: {', '.join(sorted(by_key))}"
                 )
             # Share the exact material (same texture set, one GLB material).
-            material = dict(source["material"])
+            material = dict(shared["material"])
         else:
             material = material_spec(material, outfit, key)
         resolved.append(
@@ -402,6 +422,8 @@ def outfit_details(settings: Dict[str, Any], pieces: List[Dict[str, Any]]) -> Li
                 "side": str(raw.get("side") or "center").lower(),
                 "face": str(raw.get("face") or "front").lower(),
                 "size": [float(v) for v in size],
+                "source": source,
+                "hardware": str(hardware) if hardware else None,
                 "z_offset": float(raw.get("z_offset", 0.0)),
                 "gap": float(raw.get("gap", 0.016)),
                 "rounding": min(max(float(raw.get("rounding", 0.25)), 0.0), 0.49),

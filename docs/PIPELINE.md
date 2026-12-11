@@ -165,16 +165,98 @@ Detail fields: `id`, `anchor` (`waist`, `hip`, `knee`, `chest`, `ankle`, …),
 `side` (`left`/`right`/`center`/`both`), `face` (`front`/`back`/`outer`),
 `size` (w, d, h in metres), `gap` (standoff off the surface),
 `z_offset`, `x_range` (fraction of the half-span, mirrored on the right side),
-`rounding` (bevel), `tilt_deg` and `material` (a piece key or a standalone
-top-level `materials` entry). Placement uses the **real surface normal** from a
+`rounding` (bevel), `tilt_deg`, `material` (a piece key or a standalone
+top-level `materials` entry) and the optional `source` / `hardware` pair
+described below. Placement uses the **real surface normal** from a
 nearest-point query with the vertical component removed, so an off-centre anchor
 (a pouch on one hip) never tilts sideways.
+
+### Hard-surface details (Sculta)
+
+A detail's `source` chooses how its geometry is built:
+
+| `source` | Geometry | Built by |
+| --- | --- | --- |
+| `box` (default) | a beveled box, `size` deep, rounded by `rounding` | `bmesh` inside the `shell` stage |
+| `hardware` | the named part in `assets/hardware/<hardware>.sculta` | [Sculta](https://github.com/wrong-nebula/sculta), then imported |
+
+```json
+{ "id": "pouch_left", "anchor": "waist", "side": "left", "face": "outer",
+  "size": [0.075, 0.052, 0.115], "gap": 0.018, "rounding": 0.22,
+  "source": "hardware", "hardware": "pouch_molle", "material": "gear" }
+```
+
+Only **geometry** comes from the part. The anchor, side, face, `gap`, tilt and
+material slot are still resolved by the `shell` stage exactly as for a box, so
+the two kinds of detail mix freely in one outfit. Two consequences a reader
+should know:
+
+* `size` still drives *where* the part is anchored and how much room it needs,
+  but a part is as deep as its own source says (a lid overhang, a knee-pad
+  dome). The part is therefore **seated by its own rearmost vertex** at `gap`
+  from the body rather than by `size[1]`; `position` in the stage report is the
+  placed object origin, not the box centre.
+* `rounding` is unused by a hardware part — the bevel is in the source.
+
+The parts are plain text in git, authored in millimetres, one part per file,
+centred on their own origin with **-Y as the mounting face**:
+
+```
+assets/hardware/pouch_molle.sculta
+assets/hardware/buckle_side_release.sculta
+assets/hardware/knee_pad_hardshell.sculta
+assets/hardware/holster_shell.sculta
+```
+
+```python
+units("mm")
+body = box(75, 52, 115) | bevel(vertical, 9, segs=3)
+lid  = box(79, 56, 20) | bevel(vertical, 8, segs=3) | move(0, 0, 47)
+pouch = body | add(lid) | cut(cyl(4, 10), at=[(0, 0, -57)])
+pouch
+```
+
+**Requirements.** The `shell` stage shells out to the `sculta-3d` npm package
+(WASM — no Rust toolchain, no GPU):
+
+```bash
+npm install sculta-3d     # already in package.json
+```
+
+Built GLBs land in `outputs/_hardware/<part>.glb` (gitignored) with a
+`<part>.glb.json` sidecar holding the kernel's invariants, and are reused on
+later runs unless `{"hardware_rebuild": true}` is passed. Every part is
+evaluated with `--strict`, and a part that is not watertight manifold fails the
+build — there is no silent fallback to a box. If the CLI is genuinely missing
+(node absent, package not installed), the stage **fails with the install
+command** unless you pass `{"hardware_allow_missing": true}`, which is the
+explicit opt-in to build the old beveled boxes instead.
+
+![Loadout with Sculta hardware details](screenshots/loadout_hardware_sculta.png)
+
+The stage report records what happened per detail, so a build never claims
+hardware it did not produce:
+
+```json
+"hardware": { "bridge": { "available": true, "cli": "…/node_modules/sculta-3d/bin/sculta.mjs" },
+              "built": 8, "boxes": 3, "output_dir": "…/outputs/_hardware" },
+"details": [ { "id": "pouch_left", "source": "hardware", "hardware": {
+                 "part": "pouch_molle",
+                 "kernel": { "watertight": true, "non_manifold_edges": 0, "boundary_edges": 0,
+                             "degenerate_faces": 0, "verts": 208, "faces": 412,
+                             "size_mm": [79.0, 56.0, 115.0] } } } ]
+```
+
+Sculta is GPL-3.0-or-later. It is used here as a build-time CLI that turns a
+text source into a GLB; the pipeline ships no Sculta code and links nothing
+against it, but check that against your own distribution model before shipping.
 
 What the stages do with a loadout:
 
 * **shell** cuts every piece in one pass (`CLOTH_Shell`, then
-  `CLOTH_Shell__<piece>`), builds each detail as a beveled box
-  (`CLOTH_Detail__<id>`), and records the plan in the object's custom properties.
+  `CLOTH_Shell__<piece>`), builds each detail — a beveled box or a Sculta
+  hardware part, per its `source` — as `CLOTH_Detail__<id>`, and records the
+  plan in the object's custom properties.
 * **shrinkwrap** fits each piece with its own parameters, `shell`-mode pieces
   are measured only (and report `skipped_projection`), then everything is joined
   into one `CLOTH_Shell` with one material slot per piece/detail material — the
@@ -186,7 +268,8 @@ What the stages do with a loadout:
   `assets/outfits/outfits.json` and delete `assets/textures/<outfit>/` to
   regenerate).
 * **export** writes the same single skinned GLB/FBX: six materials, 18 packed
-  maps, 15 792 triangles (male) / 16 008 (female) and a 2.9 MB GLB.
+  maps, and 15 792 triangles (male) / 16 008 (female) with box details — the
+  eight Sculta hardware parts add ~3 700 triangles (19 524 male, 3.4 MB GLB).
 
 ## Stage 0 — `shell`
 
